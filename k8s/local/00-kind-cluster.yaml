@@ -1,0 +1,20 @@
+# A 3-node kind cluster that mimics a production layout:
+#   - control-plane
+#   - 2 "inference" workers, labelled and tainted like a GPU node pool,
+#     so only model-server pods land there (no GPU on a Mac: the engine runs on CPU).
+#
+#   kind create cluster --config k8s/local/00-kind-cluster.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: llm-serving
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080   # NodePort of the inference Service -> localhost:30080
+        hostPort: 30080
+  - role: worker
+    labels:
+      pool: inference
+  - role: worker
+    labels:
+      pool: inference

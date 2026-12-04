@@ -1,0 +1,15 @@
+# Minimal Prometheus for a laptop: only the server, scraping annotated pods.
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm install prometheus prometheus-community/prometheus -n monitoring --create-namespace \
+#     -f k8s/autoscaling/prometheus-values.yaml
+alertmanager: {enabled: false}
+prometheus-pushgateway: {enabled: false}
+prometheus-node-exporter: {enabled: false}
+kube-state-metrics: {enabled: false}
+server:
+  global:
+    scrape_interval: 5s      # fast enough to watch autoscaling react live
+    scrape_timeout: 4s       # must be <= scrape_interval
+  persistentVolume: {enabled: false}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}

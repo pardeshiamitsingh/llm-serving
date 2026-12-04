@@ -1,0 +1,41 @@
+# LAB 10 — Autoscale on what actually matters: queue depth, not CPU/GPU utilization
+#
+# Why not a plain HPA on CPU (or GPU) utilization?
+#   - A GPU running batched decode shows ~100% "utilization" at batch 2 and at batch 64.
+#     Utilization does not tell you whether users are waiting.
+#   - The signal that does: requests WAITING for a slot (queue depth) and KV-cache
+#     usage. When either rises, TTFT is about to blow up (lab 04).
+#
+# Install KEDA first:
+#   helm repo add kedacore https://kedacore.github.io/charts
+#   helm install keda kedacore/keda -n keda --create-namespace
+#   kubectl apply -f k8s/autoscaling/scaledobject.yaml
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: llm-server
+  namespace: llm
+spec:
+  scaleTargetRef:
+    name: llm-server
+  minReplicaCount: 1         # production: keep >= 1 warm, cold starts take minutes
+  maxReplicaCount: 3
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0     # react fast: new pods take a while to be ready
+          policies: [{type: Pods, value: 1, periodSeconds: 15}]
+        scaleDown:
+          stabilizationWindowSeconds: 120   # don't throw away warm replicas on a brief lull
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-server.monitoring.svc
+        # In-flight + queued requests across all replicas.
+        # KEDA divides by replica count and targets this AVERAGE per pod.
+        # Target 3 per pod with --parallel=4 slots: scale out before requests start queueing.
+        query: |
+          sum(llamacpp:requests_processing{namespace="llm"})
+          + sum(llamacpp:requests_deferred{namespace="llm"})
+        threshold: "3"

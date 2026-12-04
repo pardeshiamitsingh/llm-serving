@@ -1,0 +1,152 @@
+# LAB 09 — A production-shaped model server on Kubernetes
+#
+# Every block below exists because of a real failure mode in LLM serving.
+# Read the comments; they are the lesson.
+#
+#   kubectl apply -f k8s/local/01-model-server.yaml
+#   kubectl -n llm get pods -w
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: llm
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-config
+  namespace: llm
+data:
+  # Pin the exact model artifact. In production, mirror it to your own bucket/registry:
+  # pulling from a public hub at scale-up time is a reliability and rate-limit risk.
+  MODEL_URL: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+  MODEL_FILE: "model.gguf"
+  # Engine knobs = the concepts from labs 01-05:
+  CTX_SIZE: "8192"        # total KV cache tokens shared by all slots (lab 02)
+  PARALLEL: "4"           # concurrent sequences = max batch size (labs 03-04)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-server
+  namespace: llm
+  labels: {app: llm-server}
+spec:
+  replicas: 1
+  # Rolling updates for LLMs: a new pod takes minutes to download and load weights.
+  # maxUnavailable: 0 keeps serving capacity while the new pod warms up.
+  # (On real GPUs, maxSurge needs a spare GPU node, or you set maxSurge 0 / maxUnavailable 1.)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app: llm-server}
+  template:
+    metadata:
+      labels: {app: llm-server}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      # Pin to the inference pool. On a cloud GPU pool this would be e.g.
+      #   nodeSelector: {cloud.google.com/gke-accelerator: nvidia-l4}
+      # plus a toleration for the nvidia.com/gpu taint.
+      nodeSelector: {pool: inference}
+      # Spread replicas across nodes so one node failure doesn't take out all capacity.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: llm-server}
+      # Streaming responses can run for minutes. Give in-flight requests time to finish.
+      terminationGracePeriodSeconds: 120
+      initContainers:
+        # Model weights are NOT baked into the image (images would be many GB).
+        # This download is the "cold start" that makes LLM autoscaling slow. See README.
+        - name: fetch-model
+          image: curlimages/curl:8.11.1
+          envFrom: [{configMapRef: {name: model-config}}]
+          command: ["sh", "-c", "test -f /models/$MODEL_FILE || curl -fL --retry 5 -o /models/$MODEL_FILE $MODEL_URL"]
+          volumeMounts: [{name: models, mountPath: /models}]
+      containers:
+        - name: server
+          image: ghcr.io/ggml-org/llama.cpp:server
+          envFrom: [{configMapRef: {name: model-config}}]
+          # llama.cpp wants flag and value as separate items ("--flag", "value").
+          args:
+            - --model
+            - /models/model.gguf
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - --ctx-size
+            - $(CTX_SIZE)
+            - --parallel
+            - $(PARALLEL)
+            - --cont-batching          # continuous batching (lab 04)
+            - --metrics                # Prometheus /metrics: queue depth, tokens/s, KV usage
+            - --alias
+            - qwen2.5-0.5b
+          ports: [{name: http, containerPort: 8080}]
+          # Requests = what the scheduler reserves. For GPUs you'd request nvidia.com/gpu: 1.
+          # Limits: keep memory limit == request so the pod never gets OOM-killed by surprise
+          # when the KV cache fills up under load.
+          resources:
+            requests: {cpu: "2", memory: 1Gi}
+            limits: {cpu: "2", memory: 1Gi}
+          # THREE probes, because model servers are slow to start and can wedge:
+          # startupProbe: allow up to 5 min to load weights before liveness kicks in.
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          # readinessProbe: only route traffic once the model is loaded.
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+          # livenessProbe: restart if the server hangs. Keep it lenient: a busy server
+          # under heavy load is slow, not dead, and restarting it throws away its KV cache.
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 6
+          lifecycle:
+            # Wait for the endpoint removal to propagate before SIGTERM,
+            # so no NEW requests arrive at a pod that is shutting down.
+            preStop: {sleep: {seconds: 10}}
+          volumeMounts: [{name: models, mountPath: /models}]
+      volumes:
+        # emptyDir = every new pod re-downloads the model. Production options:
+        # a ReadOnlyMany PVC / Filestore / EFS, a node-local cache DaemonSet,
+        # or image volumes / OCI model artifacts.
+        - name: models
+          emptyDir: {sizeLimit: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-server
+  namespace: llm
+  labels: {app: llm-server}
+spec:
+  type: NodePort
+  selector: {app: llm-server}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      nodePort: 30080
+---
+# Voluntary disruptions (node drain, cluster upgrade) must not take out every replica at once.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: llm-server
+  namespace: llm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: llm-server}
