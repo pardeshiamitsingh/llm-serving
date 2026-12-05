@@ -68,6 +68,8 @@ Run each with `uv run python labs/<file>`. Go in order: each builds on the last.
 token takes ~7 ms. So generating is **200x more expensive per token** than reading.
 **Why it matters:** long *answers* make users wait, not long *prompts*. That's why TTFT and TPOT
 are measured separately.
+**My results:** [observations/lab01-prefill-decode.md](observations/lab01-prefill-decode.md): baseline,
+and what changes with a 2.7x bigger model.
 
 ### Lab 02 — The KV cache → `lab02_kv_cache.py`
 **Idea:** without saving past work, the model redoes everything for every new token.
