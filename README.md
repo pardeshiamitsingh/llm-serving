@@ -71,10 +71,12 @@ are measured separately.
 
 ### Lab 02 — The KV cache → `lab02_kv_cache.py`
 **Idea:** without saving past work, the model redoes everything for every new token.
-**You should see:** 128 tokens take 3920 ms without the cache and 900 ms with it (**4.4x faster**,
-and the gap grows with length). Then the memory cost: Llama-3-8B needs **128 KB per token**, so
+**You should see:** the cache is 1.6x faster at 128 tokens and **3.0x faster at 1024**: the gap
+grows with length (try `N=1024 uv run python labs/lab02_kv_cache.py`). Then the memory cost: Llama-3-8B needs **128 KB per token**, so
 64 users with 8k-token chats need **64 GB**, four times the model itself.
 **Why it matters:** the KV cache, not the model, decides how many users fit on one GPU.
+**My results:** [observations/lab02-kv-cache.md](observations/lab02-kv-cache.md): growth with N,
+the warm-up pitfall, and how many 4k users fit in 24 GB.
 
 ### Lab 03 — Batching → `lab03_batching.py`
 **Idea:** the chip has to read every weight from memory for each step anyway, so it can serve

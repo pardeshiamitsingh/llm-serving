@@ -15,31 +15,46 @@ concurrent requests a server can hold.
 
 Run:  uv run python labs/lab02_kv_cache.py
 """
+import os
 import torch
 from common import load, Timer, header, DEV
 
 tok, model = load()
 prompt = tok("Once upon a time", return_tensors="pt").input_ids.to(DEV)
-N = 128
+N = int(os.environ.get("N", 128))   # try: N=256 uv run python labs/lab02_kv_cache.py
+
+@torch.no_grad()
+def generate_no_cache():
+    ids = prompt
+    for _ in range(N):
+        logits = model(ids, use_cache=False).logits
+        ids = torch.cat([ids, logits[:, -1:].argmax(-1)], dim=1)
+
+
+@torch.no_grad()
+def generate_with_cache():
+    out = model(prompt, use_cache=True)
+    past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
+    for _ in range(N - 1):
+        out = model(nxt, past_key_values=past, use_cache=True)
+        past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
+
+
+# WARM-UP: the first time the GPU sees each new tensor shape it does one-time setup work.
+# Both loops create a new shape every step, so an un-warmed first run can be ~2x slower
+# and would make the comparison unfair. Run each once untimed, then measure.
+print(f"Warming up both methods at N={N} (untimed)...")
+generate_no_cache()
+generate_with_cache()
 
 header(f"Generate {N} tokens WITHOUT a KV cache (recompute everything each step)")
-with torch.no_grad():
-    ids = prompt
-    model(ids)  # warm-up
-    with Timer() as t_nocache:
-        for _ in range(N):
-            logits = model(ids, use_cache=False).logits
-            ids = torch.cat([ids, logits[:, -1:].argmax(-1)], dim=1)
+with Timer() as t_nocache:
+    generate_no_cache()
 print(f"{t_nocache.ms:.0f} ms")
 
 header(f"Generate {N} tokens WITH a KV cache")
-with torch.no_grad():
-    with Timer() as t_cache:
-        out = model(prompt, use_cache=True)
-        past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
-        for _ in range(N - 1):
-            out = model(nxt, past_key_values=past, use_cache=True)
-            past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
+with Timer() as t_cache:
+    generate_with_cache()
 print(f"{t_cache.ms:.0f} ms   speedup: {t_nocache.ms / t_cache.ms:.1f}x")
 
 header("How big is the KV cache?")
