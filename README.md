@@ -97,6 +97,8 @@ This lab is a simulator (pure Python, instant).
 **You should see:** at 3 requests/s, static gives 125 tok/s and **50 seconds** median wait;
 continuous gives 249 tok/s and **32 ms** median wait. Same hardware.
 **Why it matters:** every modern server (vLLM, TGI, SGLang, llama.cpp) does this.
+**My results:** [observations/lab04-continuous-batching.md](observations/lab04-continuous-batching.md):
+more slots (`MAX_BATCH=32`) and same-length answers (`FIXED_OUT=100`).
 
 ### Lab 05 — PagedAttention → `lab05_paged_attention.py`
 **Idea:** instead of reserving KV memory for the *maximum* possible answer length, hand it out
@@ -104,6 +106,8 @@ in small pages (blocks) as needed, the way an operating system manages RAM.
 **You should see:** 8 users fit the naive way vs **~76 with paging**. Plus, 50 users sharing one
 1000-token system prompt fit in a third of the memory (prefix caching).
 **Why it matters:** this is the core idea that made vLLM famous.
+**My results:** [observations/lab05-paged-attention.md](observations/lab05-paged-attention.md):
+the block-size trade-off (`BLOCK=1`, `64`, `256`).
 
 ### Lab 06 — Quantization → `lab06_quantization.py`
 **Idea:** store each weight in 8 or 4 bits instead of 16. Fewer bytes to read = faster decode.

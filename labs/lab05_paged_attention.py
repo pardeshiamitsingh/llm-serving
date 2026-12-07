@@ -16,11 +16,12 @@ This is "prefix caching", with copy-on-write when a shared block diverges.
 
 Run:  uv run python labs/lab05_paged_attention.py
 """
+import os
 import random
 
 TOTAL_KV_TOKENS = 16_384   # how many tokens' worth of KV memory the GPU has
 MAX_SEQ_LEN = 2048
-BLOCK = 16
+BLOCK = int(os.environ.get("BLOCK", 16))   # TRY 1: BLOCK=1, 64, 256
 
 
 class BlockAllocator:

@@ -12,12 +12,14 @@ little per prompt token.
 
 Run:  uv run python labs/lab04_continuous_batching.py
 """
+import os
 import random
 from dataclasses import dataclass, field
 
 STEP_MS = 20.0           # one decode step for the whole batch
 PREFILL_MS_PER_TOK = 0.05
-MAX_BATCH = 8
+MAX_BATCH = int(os.environ.get("MAX_BATCH", 8))      # TRY 1: MAX_BATCH=32
+FIXED_OUT = int(os.environ.get("FIXED_OUT", 0))      # TRY 2: FIXED_OUT=100 (every answer the same length)
 
 
 @dataclass
@@ -38,6 +40,8 @@ def workload(n=200, rate_per_s=40, seed=0):
         t += rng.expovariate(rate_per_s) * 1000
         # long-tailed output lengths, like real chat traffic
         out = min(int(rng.lognormvariate(4, 1)), 1000) + 1
+        if FIXED_OUT:
+            out = FIXED_OUT
         reqs.append(Req(i, t, rng.randint(20, 500), out))
     return reqs
 
