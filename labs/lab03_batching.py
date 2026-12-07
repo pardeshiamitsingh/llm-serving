@@ -12,32 +12,43 @@ latency (TPOT per user, what each user feels).
 
 Run:  uv run python labs/lab03_batching.py
 """
+import os
 import torch
 from common import load, Timer, header, DEV
 
 tok, model = load()
 STEPS = 32
+# TRY 2: make the prompt longer, e.g.  REPEAT=10 uv run python labs/lab03_batching.py
+REPEAT = int(os.environ.get("REPEAT", 1))
+PROMPT = "Write a short story about a robot. " * REPEAT
 
-header("Decode step time vs batch size")
+
+@torch.no_grad()
+def measure(B):
+    """Prefill B copies of the prompt, then time STEPS decode steps. Returns ms per step."""
+    enc = tok([PROMPT] * B, return_tensors="pt", padding=True).to(DEV)
+    # logits_to_keep=1: only score the LAST position. Scoring every prompt position for
+    # every user would need batch x prompt_len x vocab numbers (gigabytes for long prompts).
+    out = model(**enc, use_cache=True, logits_to_keep=1)
+    past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
+    mask = enc.attention_mask
+    with Timer() as t:
+        for _ in range(STEPS):
+            mask = torch.cat([mask, mask.new_ones(B, 1)], 1)
+            out = model(nxt, past_key_values=past, attention_mask=mask, use_cache=True)
+            past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
+    return t.ms / STEPS
+
+
+prompt_len = len(tok(PROMPT).input_ids)
+header(f"Decode step time vs batch size  (prompt = {prompt_len} tokens)")
 print(f"{'batch':>6} {'step ms':>9} {'TPOT/user':>10} {'throughput tok/s':>18}")
 results = []
 for B in [1, 2, 4, 8, 16, 32, 64, 128, 256]:
-    prompts = ["Write a short story about a robot."] * B
-    enc = tok(prompts, return_tensors="pt", padding=True).to(DEV)
-    with torch.no_grad():
-        out = model(**enc, use_cache=True)
-        past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
-        mask = enc.attention_mask
-        # warm-up step
-        mask = torch.cat([mask, mask.new_ones(B, 1)], 1)
-        out = model(nxt, past_key_values=past, attention_mask=mask, use_cache=True)
-        past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
-        with Timer() as t:
-            for _ in range(STEPS):
-                mask = torch.cat([mask, mask.new_ones(B, 1)], 1)
-                out = model(nxt, past_key_values=past, attention_mask=mask, use_cache=True)
-                past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
-    step = t.ms / STEPS
+    # WARM-UP (see lab 02): the GPU does one-time setup for each new shape,
+    # so run once untimed and measure the second run.
+    measure(B)
+    step = measure(B)
     tput = B * 1000 / step
     results.append((B, step, tput))
     print(f"{B:6d} {step:9.1f} {step:10.1f} {tput:18.0f}")

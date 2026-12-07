@@ -87,6 +87,8 @@ many users in that same pass almost for free.
 speed only drops ~3x.
 **Why it matters:** batching is the main reason serving is affordable. It's the main
 trade-off too: more total throughput, slower per-user speed.
+**My results:** [observations/lab03-batching.md](observations/lab03-batching.md): where the knee is,
+and why long prompts cut peak throughput 4x (`REPEAT=100 uv run python labs/lab03_batching.py`).
 
 ### Lab 04 — Continuous batching → `lab04_continuous_batching.py`
 **Idea:** "static" batching waits for the slowest request in the batch before starting new ones.
